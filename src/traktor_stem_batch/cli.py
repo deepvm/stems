@@ -301,20 +301,35 @@ def cmd_process(args: argparse.Namespace) -> int:
         pass
     total_ram_mb = detect_physical_ram_mb()
 
+    effective_profile = args.profile
+    if effective_profile == "auto":
+        if _is_on_battery():
+            effective_profile = "eco"
+            _status("Battery power detected: auto-switching to energy-efficient 'eco' profile (cool, silent, low-power).")
+        else:
+            effective_profile = "ultra"
+            _status("AC power detected: auto-switching to maximum performance 'ultra' profile.")
+
     # Apply profile defaults
-    if args.profile == "silent":
+    if effective_profile == "silent":
         profile_batch_size = 4
         profile_workers = 1
         profile_cooling = 1.0
         profile_memory_limit = max(4096, int(total_ram_mb * 0.30))
         profile_cache_limit = 256
-    elif args.profile == "ultra":
+    elif effective_profile == "eco":
+        profile_batch_size = 4
+        profile_workers = 2
+        profile_cooling = 0.5
+        profile_memory_limit = max(4096, int(total_ram_mb * 0.40))
+        profile_cache_limit = 512
+    elif effective_profile == "ultra":
         profile_batch_size = 12
         profile_workers = max(2, (cpu_cores - 1) // 2)
         profile_cooling = 0.0
         profile_memory_limit = max(4096, int(total_ram_mb * 0.85))
         profile_cache_limit = 1024
-    elif args.profile == "extreme":
+    elif effective_profile == "extreme":
         profile_batch_size = max(1, gpu_cores // 2)
         profile_workers = max(1, (cpu_cores - 1) // 5)
         profile_cooling = 0.0
@@ -734,6 +749,15 @@ def _check_thermal_warning() -> bool:
     return False
 
 
+def _is_on_battery() -> bool:
+    import subprocess
+    try:
+        out = subprocess.check_output(['pmset', '-g', 'batt'], encoding='utf-8')
+        return 'drawing from \'battery power\'' in out.lower() or 'discharging' in out.lower()
+    except Exception:
+        return False
+
+
 def build_parser() -> argparse.ArgumentParser:
     # Calculate a safe default memory limit: 70% of total physical RAM
     total_ram_mb = detect_physical_ram_mb()
@@ -845,9 +869,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     process.add_argument(
         "--profile",
-        choices=["silent", "balanced", "extreme", "ultra"],
-        default="ultra",
-        help="Resource profile adjusting batch sizes, CPU thread workers, and cooling pauses (choices: %(choices)s, default: %(default)s)"
+        choices=["auto", "eco", "silent", "balanced", "extreme", "ultra"],
+        default="auto",
+        help="Resource profile (default: auto detects power source; eco on battery, ultra on AC power)"
     )
     process.add_argument(
         "--cooling-pause",
