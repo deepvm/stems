@@ -689,6 +689,63 @@ def cmd_calibrate_native(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_unlink_stems(args: argparse.Namespace) -> int:
+    collection = _collection(args.collection)
+    if collection is None:
+        raise StemBatchError("Traktor collection.nml not found. Use --collection to specify path.")
+
+    stems_dir = Path(args.stems_dir).expanduser()
+    state = None if args.dry_run else JobState(Path(args.state_db))
+
+    unlinked_count = 0
+
+    if args.audio:
+        audio_path = Path(args.audio).expanduser()
+        if collection.has_generated_stem(audio_path):
+            if not args.dry_run:
+                if collection.unmark_generated_stem(audio_path):
+                    unlinked_count += 1
+                    if state:
+                        state.set(audio_path, "unlinked", error="stem unlinked manually")
+            else:
+                unlinked_count += 1
+            print(f"Unlinked stem flag for: {audio_path.name}")
+        else:
+            print(f"No stem flag set for: {audio_path.name}")
+    else:
+        print("Scanning Traktor collection for tracks with missing stem files...")
+        for entry in collection.entries():
+            if collection.has_generated_stem(entry.path):
+                audio_id = entry.audio_id
+                stem_file_ready = False
+                if audio_id:
+                    expected_stem = native_stem_path(stems_dir, audio_id)
+                    if expected_stem.exists() and expected_stem.stat().st_size > 0:
+                        stem_file_ready = True
+
+                if not stem_file_ready:
+                    print(f"Missing stem file on disk -> Unlinking: {entry.path.name}")
+                    if not args.dry_run:
+                        if collection.unmark_generated_stem(entry.path):
+                            unlinked_count += 1
+                            if state:
+                                state.set(entry.path, "unlinked", error="stem file deleted from disk")
+                    else:
+                        unlinked_count += 1
+
+    if unlinked_count > 0 and not args.dry_run:
+        backup_path = collection.backup()
+        print(f"Created collection backup: {backup_path.name}")
+        collection.write_atomic()
+        print(f"Successfully unlinked {unlinked_count} stem(s) in Traktor collection.")
+    elif unlinked_count == 0:
+        print("No missing stem links found to clean.")
+
+    if state:
+        state.close()
+    return 0
+
+
 def detect_physical_ram_mb() -> int:
     try:
         import subprocess
@@ -993,6 +1050,35 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional stem filename to check calibration matches"
     )
     calibrate.set_defaults(func=cmd_calibrate_native)
+
+    unlink = sub.add_parser(
+        "unlink-stems",
+        help="Unlink missing stem files from Traktor collection.nml without deleting original audio files."
+    )
+    unlink.add_argument(
+        "--collection",
+        help="Path to Traktor's collection.nml file (auto-detected if omitted)"
+    )
+    unlink.add_argument(
+        "--stems-dir",
+        default=str(DEFAULT_TRAKTOR_STEMS_DIR),
+        help="Directory where Traktor stems are stored (default: %(default)s)"
+    )
+    unlink.add_argument(
+        "--audio",
+        help="Optional path to a specific audio file to unlink"
+    )
+    unlink.add_argument(
+        "--state-db",
+        default=str(DEFAULT_STATE_DIR / "jobs.sqlite3"),
+        help="Path to SQLite database tracking job states (default: %(default)s)"
+    )
+    unlink.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Show which tracks would be unlinked without modifying collection.nml"
+    )
+    unlink.set_defaults(func=cmd_unlink_stems)
 
     return parser
 

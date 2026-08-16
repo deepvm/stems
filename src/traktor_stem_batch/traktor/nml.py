@@ -148,6 +148,20 @@ class TraktorCollection:
             return False
         return (int(info.get("FLAGS", "0")) & 64) != 0
 
+    def unmark_generated_stem(self, audio_path: Path) -> bool:
+        entry = self.entry_element(audio_path)
+        if entry is None:
+            return False
+        info = entry.find("INFO")
+        if info is None:
+            return False
+        flags = int(info.get("FLAGS", "0"))
+        if (flags & 64) == 0:
+            return False
+        updated = flags & ~64
+        info.set("FLAGS", str(updated))
+        return True
+
     def backup(self) -> Path:
         backup_path = self.path.with_suffix(self.path.suffix + ".bak")
         if backup_path.exists():
